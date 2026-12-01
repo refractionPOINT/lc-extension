@@ -67,6 +67,10 @@ func (l *RuleExtension) Init() (*core.Extension, error) {
 			common.EventTypes.Subscribe,
 			common.EventTypes.Unsubscribe,
 			common.EventTypes.Update,
+			// The config (suppression time, disable by default) is applied
+			// to the rules by update_rules: run it when the config changes
+			// instead of waiting for the next scheduled run.
+			common.EventTypes.ConfigChanged,
 		},
 		// The schema defining what the configuration for this Extension should look like.
 		ConfigSchema: common.SchemaObject{
@@ -229,6 +233,20 @@ func (l *RuleExtension) Init() (*core.Extension, error) {
 					}
 				}
 				return common.Response{}
+			},
+			common.EventTypes.ConfigChanged: func(ctx context.Context, params core.EventCallbackParams) common.Response {
+				if h, ok := l.EventHandlers[common.EventTypes.ConfigChanged]; ok {
+					if resp := h(ctx, params); resp.Error != "" {
+						return resp
+					}
+				}
+				// update_rules reads the config the platform attaches to it,
+				// which is the new one.
+				return common.Response{Continuations: []common.ContinuationRequest{{
+					InDelaySeconds: 1,
+					Action:         "update_rules",
+					State:          limacharlie.Dict{},
+				}}}
 			},
 		},
 		ErrorHandler: func(errMsg *common.ErrorReportMessage) {
