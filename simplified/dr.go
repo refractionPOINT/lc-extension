@@ -260,9 +260,7 @@ func (l *RuleExtension) Init() (*core.Extension, error) {
 				}
 				// The event carries the config as it is stored. update_rules
 				// gets the config the platform prepares for a request (with
-				// the secrets resolved), read when the request is sent. That
-				// is the new config, except when the platform still has the
-				// old one cached; the scheduled run then applies the change.
+				// the secrets resolved), read when the request is sent.
 				resp.Continuations = append(resp.Continuations, common.ContinuationRequest{
 					InDelaySeconds: 1,
 					Action:         "update_rules",
@@ -323,12 +321,12 @@ func (l *RuleExtension) onUpdate(ctx context.Context, params core.RequestCallbac
 		return common.Response{Error: err.Error()}
 	}
 
-	// The run that a config_changed event starts comes after the event, so
-	// the org can have unsubscribed in the time between: an unsubscribe
-	// removes the recurring update rule first. Without that rule this run
-	// would install the rules again in an org that no longer has the
-	// extension. This does not cover an unsubscribe that starts while this
-	// run is in progress.
+	// The run that a config_changed event starts comes at least a second
+	// after the event. An unsubscribe that starts in that time removes the
+	// recurring update rule first and then the rules; this run would then
+	// install the rules again. So it does nothing when that rule is absent.
+	// An unsubscribe that starts while this run is in progress is not
+	// covered.
 	if l.isConfigChangeAfterUnsubscribe(h, params.Org.GetOID(), params.Request) {
 		l.Logger.Info(fmt.Sprintf("no recurring update rule in %s, not updating the rules for a config change", params.Org.GetOID()))
 		return common.Response{}
