@@ -466,8 +466,10 @@ func (s *Simulator) SendUpdate(oid string, opts *EventOptions) (*common.Response
 }
 
 // SendConfigChanged is a convenience method that sends a "config_changed"
-// event. Set opts.Config to the new config, and opts.Data to the "op" and
-// "ts" the platform sends.
+// event. Store the new config with [Simulator.SetConfig] first: the event and
+// the continuations it starts then carry it, as on the platform. opts.Config
+// changes the config of the event only. Set opts.Data to the "op" and "ts"
+// the platform sends.
 func (s *Simulator) SendConfigChanged(oid string, opts *EventOptions) (*common.Response, error) {
 	return s.SendEvent(oid, common.EventTypes.ConfigChanged, opts)
 }

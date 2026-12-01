@@ -550,6 +550,35 @@ func TestSendUpdate(t *testing.T) {
 	}
 }
 
+func TestSendConfigChanged(t *testing.T) {
+	var conf, data limacharlie.Dict
+
+	ext := newTestExtension(t, core.ExtensionCallbacks{
+		EventHandlers: map[common.EventName]core.EventCallback{
+			common.EventTypes.ConfigChanged: func(ctx context.Context, params core.EventCallbackParams) common.Response {
+				conf, data = params.Conf, params.Data
+				return common.Response{}
+			},
+		},
+	})
+	sim := newSimulator(t, ext)
+	sim.SetConfig(testOID, limacharlie.Dict{"api_key": "new"})
+
+	resp, err := sim.SendConfigChanged(testOID, &EventOptions{Data: limacharlie.Dict{"op": "set"}})
+	if err != nil {
+		t.Fatalf("config_changed failed: %v", err)
+	}
+	if resp.Error != "" {
+		t.Fatalf("unexpected error: %s", resp.Error)
+	}
+	if conf["api_key"] != "new" {
+		t.Errorf("config: %v", conf)
+	}
+	if data["op"] != "set" {
+		t.Errorf("data: %v", data)
+	}
+}
+
 func TestSendEventWithConfig(t *testing.T) {
 	var receivedConfig limacharlie.Dict
 
