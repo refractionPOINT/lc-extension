@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/refractionPOINT/go-limacharlie/limacharlie"
@@ -56,11 +57,17 @@ func newConfigChangedExtension(t *testing.T, ownHandler core.EventCallback) *cor
 
 // What the platform reads to decide that the extension gets the event.
 func TestRuleExtensionDeclaresConfigChanged(t *testing.T) {
-	schema, err := simulator.New(newConfigChangedExtension(t, nil)).SendSchemaRequest()
+	sim := simulator.New(newConfigChangedExtension(t, nil))
+	defer sim.Close()
+	schema, err := sim.SendSchemaRequest()
 	require.NoError(t, err)
-	require.Contains(t, schema.RequiredEvents, common.EventTypes.ConfigChanged)
-	// The run it starts sends "trigger", so update_rules must declare it.
-	require.Contains(t, schema.Request["update_rules"].ParameterDefinitions.Fields, common.SchemaKey("trigger"))
+	// The name as the platform sends it, not the SDK constant.
+	require.Contains(t, schema.RequiredEvents, common.EventName("config_changed"))
+	// The run it starts sends "trigger" as a string, and the schema says so.
+	trigger, ok := schema.Request["update_rules"].ParameterDefinitions.Fields["trigger"]
+	require.True(t, ok)
+	require.Equal(t, common.SchemaDataTypes.String, trigger.DataType)
+	require.Empty(t, schema.Request["update_rules"].ParameterDefinitions.Requirements)
 }
 
 func TestRuleExtensionConfigChangedRunsUpdateRules(t *testing.T) {
@@ -85,16 +92,50 @@ func TestRuleExtensionConfigChangedRunsUpdateRules(t *testing.T) {
 // what it answers is kept.
 func TestRuleExtensionConfigChangedKeepsOwnHandlerAnswer(t *testing.T) {
 	called := 0
+	metrics := &common.MetricReport{IdempotentKey: "k"}
 	x := newConfigChangedExtension(t, func(ctx context.Context, params core.EventCallbackParams) common.Response {
 		called++
-		return common.Response{Continuations: []common.ContinuationRequest{{InDelaySeconds: 5, Action: "own_action"}}}
+		return common.Response{
+			Data:          "own data",
+			Metrics:       metrics,
+			Continuations: []common.ContinuationRequest{{InDelaySeconds: 5, Action: "own_action"}},
+		}
 	})
 	resp := x.Callbacks.EventHandlers[common.EventTypes.ConfigChanged](context.Background(), core.EventCallbackParams{})
 	require.Equal(t, 1, called)
 	require.Empty(t, resp.Error)
+	require.Equal(t, "own data", resp.Data)
+	require.Same(t, metrics, resp.Metrics)
 	require.Len(t, resp.Continuations, 2)
 	require.Equal(t, common.ActionName("own_action"), resp.Continuations[0].Action)
 	require.Equal(t, common.ActionName("update_rules"), resp.Continuations[1].Action)
+}
+
+// An own handler that already asks for update_rules gets that run only.
+func TestRuleExtensionConfigChangedOwnUpdateRulesIsNotDoubled(t *testing.T) {
+	own := common.ContinuationRequest{InDelaySeconds: 30, Action: "update_rules", State: limacharlie.Dict{}}
+	x := newConfigChangedExtension(t, func(ctx context.Context, params core.EventCallbackParams) common.Response {
+		return common.Response{Continuations: []common.ContinuationRequest{own}}
+	})
+	resp := x.Callbacks.EventHandlers[common.EventTypes.ConfigChanged](context.Background(), core.EventCallbackParams{})
+	require.Equal(t, []common.ContinuationRequest{own}, resp.Continuations)
+}
+
+// The own handler can answer each event with the same slice, and that slice
+// can have spare capacity. The answers must not share the added element.
+func TestRuleExtensionConfigChangedDoesNotWriteToOwnSlice(t *testing.T) {
+	shared := make([]common.ContinuationRequest, 1, 4)
+	shared[0] = common.ContinuationRequest{Action: "own_action"}
+	x := newConfigChangedExtension(t, func(ctx context.Context, params core.EventCallbackParams) common.Response {
+		return common.Response{Continuations: shared}
+	})
+	h := x.Callbacks.EventHandlers[common.EventTypes.ConfigChanged]
+	first := h(context.Background(), core.EventCallbackParams{})
+	second := h(context.Background(), core.EventCallbackParams{})
+	require.Len(t, first.Continuations, 2)
+	require.Len(t, second.Continuations, 2)
+	require.NotSame(t, &first.Continuations[1], &second.Continuations[1])
+	require.Equal(t, common.ContinuationRequest{}, shared[:2][1])
 }
 
 func TestRuleExtensionConfigChangedHandlerErrorStops(t *testing.T) {
@@ -110,7 +151,8 @@ func TestRuleExtensionConfigChangedHandlerErrorStops(t *testing.T) {
 // recurring update rule is gone (an unsubscribe removes it). Every other run
 // goes on.
 func TestRuleExtensionConfigChangeAfterUnsubscribe(t *testing.T) {
-	l := newTestRuleExtension(&recordingLogger{}, nil)
+	logger := &recordingLogger{}
+	l := newTestRuleExtension(logger, nil)
 	l.ruleName = "ext-ext-test-update"
 	fromEvent := &ruleUpdateRequest{Trigger: ruleUpdateTriggerConfigChanged}
 	subscribed := &fakeHive{stored: map[string]limacharlie.HiveData{l.ruleName: {}}}
@@ -122,8 +164,108 @@ func TestRuleExtensionConfigChangeAfterUnsubscribe(t *testing.T) {
 	require.False(t, l.isConfigChangeAfterUnsubscribe(unsubscribed, "oid", &ruleUpdateRequest{}))
 	// An extension that calls the handler itself passes no request.
 	require.False(t, l.isConfigChangeAfterUnsubscribe(unsubscribed, "oid", nil))
-	// A rule that cannot be read is not a rule that is gone.
+	require.False(t, l.isConfigChangeAfterUnsubscribe(unsubscribed, "oid", (*ruleUpdateRequest)(nil)))
+	// An extension that registered the handler without the RequestStruct
+	// gets the request as a Dict.
+	require.True(t, l.isConfigChangeAfterUnsubscribe(unsubscribed, "oid", limacharlie.Dict{"trigger": "config_changed"}))
+	require.True(t, l.isConfigChangeAfterUnsubscribe(unsubscribed, "oid", map[string]interface{}{"trigger": "config_changed"}))
+	require.False(t, l.isConfigChangeAfterUnsubscribe(unsubscribed, "oid", limacharlie.Dict{}))
+	require.Empty(t, logger.warnings)
+	// A rule that cannot be read is not a rule that is gone, and the log
+	// says that the run has no check.
 	require.False(t, l.isConfigChangeAfterUnsubscribe(errGetter{errors.New("UNAUTHORIZED")}, "oid", fromEvent))
+	require.Len(t, logger.warnings, 1)
+	require.Contains(t, logger.warnings[0], "UNAUTHORIZED")
+}
+
+const configChangedTestOID = "11111111-2222-3333-4444-555555555555"
+
+// ruleBatches is the number of rule write batches that the mock platform got.
+func ruleBatches(ms *limacharlie.MockServer) int {
+	n := 0
+	for _, c := range ms.Calls() {
+		if c.Method == "POST" && strings.TrimSuffix(c.Path, "/") == "/v1/hive" {
+			n++
+		}
+	}
+	return n
+}
+
+// The complete path against a mock platform: the event makes a continuation,
+// and the update_rules run of that continuation writes the rules in a
+// subscribed org and writes nothing after an unsubscribe.
+func TestRuleExtensionConfigChangedEndToEnd(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// rewire changes the extension after Init, as an extension can do.
+		rewire func(x *core.Extension)
+	}{
+		{name: "handler as the SDK registers it", rewire: func(*core.Extension) {}},
+		{name: "handler registered again without the RequestStruct", rewire: func(x *core.Extension) {
+			x.Callbacks.RequestHandlers["update_rules"] = core.RequestCallback{Callback: x.Callbacks.RequestHandlers["update_rules"].Callback}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := newTestRuleExtension(&recordingLogger{}, map[RuleName]RuleInfo{
+				"r1": {Data: limacharlie.Dict{
+					"detect":  limacharlie.Dict{"op": "exists", "path": "event"},
+					"respond": []limacharlie.Dict{{"action": "report", "name": "x"}},
+				}},
+			})
+			l.SecretKey = "test-secret"
+			x, err := l.Init()
+			require.NoError(t, err)
+			tc.rewire(x)
+
+			ms := limacharlie.NewMockServer(configChangedTestOID)
+			defer ms.Close()
+			sim := simulator.New(x, simulator.WithMockServer(configChangedTestOID, ms))
+			defer sim.Close()
+			hasUpdateRule := func() bool {
+				_, ok := ms.HiveStore[updateRuleHive+"/"+configChangedTestOID]["ext-ext-test-update"]
+				return ok
+			}
+
+			resp, err := sim.SendSubscribe(configChangedTestOID, nil)
+			require.NoError(t, err)
+			require.Empty(t, resp.Error)
+			require.True(t, hasUpdateRule())
+
+			sim.ResetContinuations()
+			resp, err = sim.SendConfigChanged(configChangedTestOID, &simulator.EventOptions{Data: limacharlie.Dict{"op": "set"}})
+			require.NoError(t, err)
+			require.Empty(t, resp.Error)
+			continuations := sim.Continuations()
+			require.Len(t, continuations, 1)
+
+			// Subscribed: the run writes the rules.
+			ms.ResetCalls()
+			resp, err = sim.ExecuteContinuation(continuations[0])
+			require.NoError(t, err)
+			require.Empty(t, resp.Error)
+			require.Equal(t, 1, ruleBatches(ms))
+
+			// Unsubscribed in the delay: the same run writes nothing, and
+			// it is not an error (an error would be sent again).
+			resp, err = sim.SendUnsubscribe(configChangedTestOID, nil)
+			require.NoError(t, err)
+			require.Empty(t, resp.Error)
+			require.False(t, hasUpdateRule())
+			ms.ResetCalls()
+			resp, err = sim.ExecuteContinuation(continuations[0])
+			require.NoError(t, err)
+			require.Empty(t, resp.Error)
+			require.Equal(t, 0, ruleBatches(ms))
+			require.False(t, hasUpdateRule())
+
+			// A run with no trigger is not changed: it goes on.
+			ms.ResetCalls()
+			resp, err = sim.SendRequest(configChangedTestOID, "update_rules", limacharlie.Dict{}, nil)
+			require.NoError(t, err)
+			require.Empty(t, resp.Error)
+			require.Equal(t, 1, ruleBatches(ms))
+		})
+	}
 }
 
 type errGetter struct{ err error }

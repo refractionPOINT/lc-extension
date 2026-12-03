@@ -249,6 +249,11 @@ func (l *RuleExtension) Init() (*core.Extension, error) {
 			// to the rules by update_rules: run it when the config changes
 			// instead of waiting for the next scheduled run. A handler here
 			// is what declares the event to the platform.
+			//
+			// Unlike for the other events, the answer of the extension's
+			// own handler is kept, and the update_rules continuation is
+			// added to it. When that answer already asks for update_rules,
+			// no second run is added.
 			common.EventTypes.ConfigChanged: func(ctx context.Context, params core.EventCallbackParams) common.Response {
 				resp := common.Response{}
 				if h, ok := l.EventHandlers[common.EventTypes.ConfigChanged]; ok {
@@ -261,7 +266,15 @@ func (l *RuleExtension) Init() (*core.Extension, error) {
 				// The event carries the config as it is stored. update_rules
 				// gets the config the platform prepares for a request (with
 				// the secrets resolved), read when the request is sent.
-				resp.Continuations = append(resp.Continuations, common.ContinuationRequest{
+				for _, c := range resp.Continuations {
+					if c.Action == "update_rules" {
+						return resp
+					}
+				}
+				// The capacity is cut so that append copies: the slice
+				// can be one that the extension's handler keeps.
+				own := resp.Continuations
+				resp.Continuations = append(own[:len(own):len(own)], common.ContinuationRequest{
 					InDelaySeconds: 1,
 					Action:         "update_rules",
 					State:          limacharlie.Dict{"trigger": ruleUpdateTriggerConfigChanged},
@@ -296,13 +309,28 @@ type ruleGetter interface {
 	Get(args limacharlie.HiveArgs) (*limacharlie.HiveData, error)
 }
 
+// isConfigChangeRun reports whether request is the request of the
+// update_rules run that a config_changed event starts. The request is a
+// *ruleUpdateRequest, or a Dict when the extension registered the handler
+// again without the RequestStruct.
+func isConfigChangeRun(request interface{}) bool {
+	switch req := request.(type) {
+	case *ruleUpdateRequest:
+		return req != nil && req.Trigger == ruleUpdateTriggerConfigChanged
+	case limacharlie.Dict:
+		return req["trigger"] == ruleUpdateTriggerConfigChanged
+	case map[string]interface{}:
+		return req["trigger"] == ruleUpdateTriggerConfigChanged
+	}
+	return false
+}
+
 // isConfigChangeAfterUnsubscribe reports whether request is the update_rules
 // run of a config_changed event in an org that has no recurring update rule.
 // Any other request, and a rule that cannot be read for another reason,
 // reports false: the run then goes on as before.
 func (l *RuleExtension) isConfigChangeAfterUnsubscribe(h ruleGetter, oid string, request interface{}) bool {
-	req, ok := request.(*ruleUpdateRequest)
-	if !ok || req == nil || req.Trigger != ruleUpdateTriggerConfigChanged {
+	if !isConfigChangeRun(request) {
 		return false
 	}
 	_, err := h.Get(limacharlie.HiveArgs{
@@ -310,7 +338,14 @@ func (l *RuleExtension) isConfigChangeAfterUnsubscribe(h ruleGetter, oid string,
 		PartitionKey: oid,
 		Key:          l.ruleName,
 	})
-	return err != nil && strings.Contains(err.Error(), "RECORD_NOT_FOUND")
+	if err == nil {
+		return false
+	}
+	if strings.Contains(err.Error(), "RECORD_NOT_FOUND") {
+		return true
+	}
+	l.Logger.Warn(fmt.Sprintf("failed to get rule %s in %s, updating the rules for a config change without the check for an unsubscribe: %s", l.ruleName, oid, err.Error()))
+	return false
 }
 
 func (l *RuleExtension) onUpdate(ctx context.Context, params core.RequestCallbackParams) common.Response {
@@ -326,7 +361,8 @@ func (l *RuleExtension) onUpdate(ctx context.Context, params core.RequestCallbac
 	// recurring update rule first and then the rules; this run would then
 	// install the rules again. So it does nothing when that rule is absent.
 	// An unsubscribe that starts while this run is in progress is not
-	// covered.
+	// covered. Work that an extension does in a wrapper of this handler,
+	// before it calls the handler, is not covered either.
 	if l.isConfigChangeAfterUnsubscribe(h, params.Org.GetOID(), params.Request) {
 		l.Logger.Info(fmt.Sprintf("no recurring update rule in %s, not updating the rules for a config change", params.Org.GetOID()))
 		return common.Response{}

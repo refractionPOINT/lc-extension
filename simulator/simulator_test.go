@@ -564,7 +564,7 @@ func TestSendConfigChanged(t *testing.T) {
 	sim := newSimulator(t, ext)
 	sim.SetConfig(testOID, limacharlie.Dict{"api_key": "new"})
 
-	resp, err := sim.SendConfigChanged(testOID, &EventOptions{Data: limacharlie.Dict{"op": "set"}})
+	resp, err := sim.SendConfigChanged(testOID, &EventOptions{Data: limacharlie.Dict{"op": "set", "ts": int64(1796169600123)}})
 	if err != nil {
 		t.Fatalf("config_changed failed: %v", err)
 	}
@@ -576,6 +576,10 @@ func TestSendConfigChanged(t *testing.T) {
 	}
 	if data["op"] != "set" {
 		t.Errorf("data: %v", data)
+	}
+	// The README gives this type to handler authors.
+	if ts, ok := data["ts"].(uint64); !ok || ts != 1796169600123 {
+		t.Errorf("ts: %T %v", data["ts"], data["ts"])
 	}
 }
 

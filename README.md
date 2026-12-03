@@ -119,14 +119,14 @@ LimaCharlie sends your Extension an event when something happens to an org. `upd
 | `update` | About once a day, for every subscribed org. | Daily maintenance, such as upgrading what you installed to the current release. Not a config change signal. |
 | `config_changed` | A few seconds after an org saves or deletes the Extension's config. | Apply config that you turned into resources, such as D&R rules built from config values. |
 
-Every request also carries the org's current config. If your Extension reads the config when it handles a request, it does not need `config_changed`. Declare it when the config decides what you install. In Go, the event is `common.EventTypes.ConfigChanged`; `RuleExtension` declares it and runs `update_rules` on it.
+Every request also carries the org's current config. If your Extension reads the config when it handles a request, it does not need `config_changed`. Declare it when the config decides what you install. In Go, the event is `common.EventTypes.ConfigChanged`; `RuleExtension` declares it and runs `update_rules` on it. If you wrap its `update_rules` handler, the work that your wrapper does before it calls the handler also runs for each config change.
 
 What `config_changed` carries:
 
 - The config is the org's current config as it is stored. It is not the config of a request: secret references (`hive://secret/...`) are not resolved in it. If you need the resolved config, answer the event with a continuation and read the config of that request; `RuleExtension` does this.
 - The config is empty after a delete and when the config record is disabled. An enable or disable of the record arrives with `op` `set_mtd`.
 - `data.op` (`set`, `set_mtd`, `del` or `expired`) describes the change that caused the event, not the attached config: a `set` event can carry the empty config of a later delete.
-- `data.ts` is the time of that change, in milliseconds. In Go it arrives as a `float64`.
+- `data.ts` is the time of that change, in milliseconds. In Go it arrives as a `uint64`.
 
 How it is sent:
 
