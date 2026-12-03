@@ -6,10 +6,15 @@ import (
 	"github.com/vmihailenco/msgpack/v5"
 )
 
+const (
+	aiCallerTestAgent   = "triage"
+	aiCallerTestSession = "sess-1"
+)
+
 // The extension manager signs and the SDKs read this block over MessagePack as well as JSON; a wrong tag
 // would silently drop the AI attribution across that boundary.
 func TestRequestMessageAICallerMsgpack(t *testing.T) {
-	packed, err := msgpack.Marshal(RequestMessage{AICaller: &AICaller{Agent: "triage", Session: "sess-1"}})
+	packed, err := msgpack.Marshal(RequestMessage{AICaller: &AICaller{Agent: aiCallerTestAgent, Session: aiCallerTestSession}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -19,7 +24,7 @@ func TestRequestMessageAICallerMsgpack(t *testing.T) {
 		t.Fatal(err)
 	}
 	ai, ok := raw["ai_caller"].(map[string]interface{})
-	if !ok || ai["agent"] != "triage" || ai["session"] != "sess-1" {
+	if !ok || ai["agent"] != aiCallerTestAgent || ai["session"] != aiCallerTestSession {
 		t.Fatalf("wire keys = %#v, want ai_caller{agent,session}", raw["ai_caller"])
 	}
 
@@ -27,7 +32,7 @@ func TestRequestMessageAICallerMsgpack(t *testing.T) {
 	if err := msgpack.Unmarshal(packed, &back); err != nil {
 		t.Fatal(err)
 	}
-	if back.AICaller == nil || *back.AICaller != (AICaller{Agent: "triage", Session: "sess-1"}) {
+	if back.AICaller == nil || *back.AICaller != (AICaller{Agent: aiCallerTestAgent, Session: aiCallerTestSession}) {
 		t.Fatalf("round trip = %+v", back.AICaller)
 	}
 
