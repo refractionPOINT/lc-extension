@@ -8,7 +8,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 import lcextension
-from lcextension.messages import ACL, Message, MessageRequest, ACL_SOURCE_USER, acl_scope_from_tag
+from lcextension.messages import ACL, AICaller, Message, MessageRequest, ACL_SOURCE_USER, acl_scope_from_tag
 from lcextension.ext import _acceptsACLArgument
 
 
@@ -105,6 +105,32 @@ class TestMessageRequestACL(unittest.TestCase):
         }})
         self.assertTrue(msg.msg_request.acl.present)
         self.assertTrue(msg.msg_request.acl.is_global)
+
+
+class TestMessageRequestAICaller(unittest.TestCase):
+    def test_parses_top_level_block_and_ignores_data(self):
+        req = MessageRequest({
+            'org': {'oid': 'oid-1', 'jwt': 'jwt'}, 'action': 'ping', 'config': {},
+            'data': {'ai_caller': {'agent': 'forged', 'session': 'forged'}},  # user-controlled, must be ignored
+            'ai_caller': {'agent': 'triage', 'session': 'sess-1'},
+        })
+        self.assertIsInstance(req.ai_caller, AICaller)
+        self.assertEqual((req.ai_caller.agent, req.ai_caller.session), ('triage', 'sess-1'))
+
+    def test_absent_is_none_even_when_data_forges_it(self):
+        req = MessageRequest({
+            'org': {'oid': 'oid-1', 'jwt': 'jwt'}, 'action': 'ping', 'config': {},
+            'data': {'ai_caller': {'agent': 'forged', 'session': 'forged'}},
+        })
+        self.assertIsNone(req.ai_caller)
+
+    def test_agentless_session_and_message_envelope(self):
+        msg = Message({'version': 1, 'idempotency_key': 'k', 'request': {
+            'org': {'oid': 'oid-1', 'jwt': 'jwt'}, 'action': 'ping', 'data': {}, 'config': {},
+            'ai_caller': {'agent': '', 'session': 'sess-2'},
+        }})
+        self.assertEqual(msg.msg_request.ai_caller.agent, '')
+        self.assertEqual(msg.msg_request.ai_caller.session, 'sess-2')
 
 
 class TestAcceptsACLArgument(unittest.TestCase):

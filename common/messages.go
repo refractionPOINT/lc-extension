@@ -84,6 +84,19 @@ type RequestMessage struct {
 	// credential in Org.JWT is the extension's own; when it is empty on an impersonated action, Org.JWT is
 	// the caller's.
 	AutomationRule string `json:"automation_rule,omitempty" msgpack:"automation_rule,omitempty"`
+	// AICaller is set by the platform (never by the user) when the credential the request acts as was minted
+	// for an AI session (jwt-generation verified the session's identity token). Absent otherwise, and always
+	// absent on a request issued by a D&R rule (AutomationRule). Like ACL and AutomationRule it travels in
+	// the signed envelope, never in Data, which is user-controlled.
+	AICaller *AICaller `json:"ai_caller,omitempty" msgpack:"ai_caller,omitempty"`
+}
+
+// AICaller identifies the AI session a request was made on behalf of.
+type AICaller struct {
+	// Agent is the ai_agent record name the session was started for ("" if none).
+	Agent string `json:"agent" msgpack:"agent"`
+	// Session is the AI session id.
+	Session string `json:"session" msgpack:"session"`
 }
 
 // MaxFleetRequestOIDs is the most organizations one FleetRequestMessage names.
