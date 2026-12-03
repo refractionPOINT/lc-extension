@@ -44,6 +44,7 @@ The main mechanism where you'll implement functionality is within callbacks. The
 - Idempotent Key: a simple key for each unique callback sent to your Extension, you can use this to deduplicate requests if they are ever retried.
 - Request Data: data related to a specific Action you've registered for.
 - ACL: for Requests, a platform-set view of what the initiator may access with respect to LimaCharlie resource ACLs (see below).
+- AI caller: for Requests, `AICaller{Agent, Session}` (Go `RequestCallbackParams.AICaller`, Python `MessageRequest.ai_caller`) is set by the platform, in the signed envelope and never inside `Data`, when the credential the request acts as was minted for an AI session. `Agent` is the `ai_agent` record the session was started for (empty if none). It is nil/`None` for any other request, and always for a request issued by a D&R rule (`AutomationRule`).
 
 ### Resource ACLs on Requests
 LimaCharlie resource ACLs restrict the *content* of a resource (a sensor, a hive record...) by tagging it `acl:<scope>`: only principals holding the scope `<scope>` may read it. Multiple `acl:` tags on one resource are ANDed.

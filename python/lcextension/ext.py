@@ -13,21 +13,36 @@ from typing import Dict, List, Optional, Any, Union, Callable
 from .messages import *
 from .schema import *
 
+def _positionalCapacity(handler: Callable[..., Any]) -> Optional[int]:
+    '''Number of positional parameters a handler declares (excluding a bound
+    self), or None when it accepts *args (any number) or cannot be inspected
+    as such. Returns -1 when the signature cannot be read.'''
+    try:
+        sig = inspect.signature(handler)
+    except (TypeError, ValueError):
+        return -1
+    nPositional = 0
+    for p in sig.parameters.values():
+        if p.kind == inspect.Parameter.VAR_POSITIONAL:
+            return None
+        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD):
+            nPositional += 1
+    return nPositional
+
 def _acceptsACLArgument(handler: Callable[..., Any]) -> bool:
     '''Report whether a request handler can receive the ACL block as a fifth
     positional argument: it declares at least five positional parameters
     (excluding a bound self) or accepts *args.'''
-    try:
-        sig = inspect.signature(handler)
-    except (TypeError, ValueError):
-        return False
-    nPositional = 0
-    for p in sig.parameters.values():
-        if p.kind == inspect.Parameter.VAR_POSITIONAL:
-            return True
-        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD):
-            nPositional += 1
-    return nPositional >= 5
+    n = _positionalCapacity(handler)
+    return n is None or n >= 5
+
+def _acceptsAICallerArgument(handler: Callable[..., Any]) -> bool:
+    '''Report whether a request handler can receive the platform-set AICaller
+    (or None) as a sixth positional argument, after the ACL block: it declares
+    at least six positional parameters (excluding a bound self) or accepts
+    *args.'''
+    n = _positionalCapacity(handler)
+    return n is None or n >= 6
 
 # Default cap on the request body as it arrives on the wire (compressed size when
 # gzipped). The platform's request entry point accepts at most a 10 MiB form field and
@@ -400,7 +415,11 @@ class Extension(object):
         # Request handlers historically take (sdk, data, conf, resState). The
         # platform-set ACL block is passed as an optional trailing positional
         # argument to handlers that declare a fifth parameter (or *args), so
-        # existing four-argument handlers keep working unchanged.
+        # existing four-argument handlers keep working unchanged. The same goes
+        # for the platform-set AICaller (None when the request did not come
+        # from an AI session) as a sixth positional argument.
+        if _acceptsAICallerArgument(handler):
+            return handler(sdk, req.data, req.conf, req.resState, req.acl, req.ai_caller)
         if _acceptsACLArgument(handler):
             return handler(sdk, req.data, req.conf, req.resState, req.acl)
         return handler(sdk, req.data, req.conf, req.resState)

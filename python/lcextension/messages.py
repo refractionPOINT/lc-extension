@@ -187,6 +187,29 @@ class ACL(object):
 
     __repr__ = __str__
 
+class AICaller(object):
+    '''The AI session a request was made on behalf of.
+
+    Set by the platform (never by the user) in the signed request envelope
+    when the credential the request acts as was minted for an AI session.
+    Never trust an "ai_caller" value found inside the user-controlled data.
+
+    Attributes:
+        agent: the ai_agent record name the session was started for ("" if none).
+        session: the AI session id.
+    '''
+    def __init__(self, data: Dict[str, Any]):
+        agent = data.get('agent', None)
+        session = data.get('session', None)
+        # Only strings are accepted, like the Go SDK which rejects other types.
+        self.agent: str = agent if isinstance(agent, str) else ''
+        self.session: str = session if isinstance(session, str) else ''
+
+    def __str__(self) -> str:
+        return f"AICaller(agent={self.agent},session={self.session})"
+
+    __repr__ = __str__
+
 class MessageRequest(object):
     def __init__(self, data: Dict[str, Any]):
         self.org_access_data: Optional[OrgAccessData] = None
@@ -200,6 +223,12 @@ class MessageRequest(object):
         self.inv_id: Optional[str] = data.get('inv_id', None)
         # Platform-set, always usable; fails closed when absent (see ACL).
         self.acl: ACL = ACL(data.get('acl', None))
+        # Platform-set AI session identity from the signed envelope; None when
+        # the request did not come from an AI session (or came from a D&R rule).
+        self.ai_caller: Optional[AICaller] = None
+        ai = data.get('ai_caller', None)
+        if isinstance(ai, dict):
+            self.ai_caller = AICaller(ai)
 
 class MessageEvent(object):
     def __init__(self, data: Dict[str, Any]):

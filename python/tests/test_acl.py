@@ -8,8 +8,8 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
 import lcextension
-from lcextension.messages import ACL, Message, MessageRequest, ACL_SOURCE_USER, acl_scope_from_tag
-from lcextension.ext import _acceptsACLArgument
+from lcextension.messages import ACL, AICaller, Message, MessageRequest, ACL_SOURCE_USER, acl_scope_from_tag
+from lcextension.ext import _acceptsACLArgument, _acceptsAICallerArgument
 
 
 def enforcing(*scopes):
@@ -107,6 +107,44 @@ class TestMessageRequestACL(unittest.TestCase):
         self.assertTrue(msg.msg_request.acl.is_global)
 
 
+class TestMessageRequestAICaller(unittest.TestCase):
+    def test_parses_top_level_block_and_ignores_data(self):
+        req = MessageRequest({
+            'org': {'oid': 'oid-1', 'jwt': 'jwt'}, 'action': 'ping', 'config': {},
+            'data': {'ai_caller': {'agent': 'forged', 'session': 'forged'}},  # user-controlled, must be ignored
+            'ai_caller': {'agent': 'triage', 'session': 'sess-1'},
+        })
+        self.assertIsInstance(req.ai_caller, AICaller)
+        self.assertEqual((req.ai_caller.agent, req.ai_caller.session), ('triage', 'sess-1'))
+
+    def test_absent_is_none_even_when_data_forges_it(self):
+        req = MessageRequest({
+            'org': {'oid': 'oid-1', 'jwt': 'jwt'}, 'action': 'ping', 'config': {},
+            'data': {'ai_caller': {'agent': 'forged', 'session': 'forged'}},
+        })
+        self.assertIsNone(req.ai_caller)
+
+    def test_agentless_session_and_message_envelope(self):
+        msg = Message({'version': 1, 'idempotency_key': 'k', 'request': {
+            'org': {'oid': 'oid-1', 'jwt': 'jwt'}, 'action': 'ping', 'data': {}, 'config': {},
+            'ai_caller': {'agent': '', 'session': 'sess-2'},
+        }})
+        self.assertEqual(msg.msg_request.ai_caller.agent, '')
+        self.assertEqual(msg.msg_request.ai_caller.session, 'sess-2')
+
+
+class TestAcceptsAICallerArgument(unittest.TestCase):
+    def test_signatures(self):
+        self.assertFalse(_acceptsAICallerArgument(lambda sdk, d, c, r: None))
+        self.assertFalse(_acceptsAICallerArgument(lambda sdk, d, c, r, a: None))
+        self.assertTrue(_acceptsAICallerArgument(lambda sdk, d, c, r, a, ai: None))
+        self.assertTrue(_acceptsAICallerArgument(lambda sdk, *args: None))
+
+    def test_string_only_fields(self):
+        ai = AICaller({'agent': 5, 'session': ['x']})
+        self.assertEqual((ai.agent, ai.session), ('', ''))
+
+
 class TestAcceptsACLArgument(unittest.TestCase):
     def test_signatures(self):
         def four(sdk, data, conf, resState): pass
@@ -139,6 +177,7 @@ class DispatchExtension(lcextension.Extension):
         self.requestHandlers = {
             'legacy': self.handleLegacy,
             'aware': self.handleAware,
+            'ai': self.handleAI,
         }
         self.eventHandlers = {}
 
@@ -150,11 +189,15 @@ class DispatchExtension(lcextension.Extension):
         self.calls.append(('aware', data, conf, resState, acl))
         return lcextension.Response(data={'allowed': acl.allows(['acl:hr'])})
 
+    def handleAI(self, sdk, data, conf, resState, acl, aiCaller):
+        self.calls.append(('ai', data, conf, resState, acl, aiCaller))
+        return lcextension.Response(data={'ai_session': aiCaller.session if aiCaller else None})
+
     def handleError(self, oid, error):
         pass
 
 
-def _envelope(action, acl):
+def _envelope(action, acl, ai_caller=None):
     req = {
         'org': {'oid': '11111111-2222-3333-4444-555555555555', 'jwt': 'jwt'},
         'action': action,
@@ -164,6 +207,8 @@ def _envelope(action, acl):
     }
     if acl is not None:
         req['acl'] = acl
+    if ai_caller is not None:
+        req['ai_caller'] = ai_caller
     return {'version': lcextension._PROTOCOL_VERSION, 'idempotency_key': 'idem', 'request': req}
 
 
@@ -192,6 +237,29 @@ class TestRequestDispatch(unittest.TestCase):
         acl = self.ext.calls[0][4]
         self.assertFalse(acl.present)
         self.assertTrue(acl.enforce)
+
+    def test_ai_handler_receives_ai_caller(self):
+        resp = self.ext._extRequestHandler(_envelope('ai', None, {'agent': 'triage', 'session': 'sess-1'}))
+        self.assertIsNone(resp.error)
+        self.assertEqual(resp.data, {'ai_session': 'sess-1'})
+        ai = self.ext.calls[0][5]
+        self.assertIsInstance(ai, AICaller)
+        self.assertEqual((ai.agent, ai.session), ('triage', 'sess-1'))
+
+    def test_ai_handler_gets_none_when_absent_or_forged_in_data(self):
+        env = _envelope('ai', None)
+        env['request']['data']['ai_caller'] = {'agent': 'forged', 'session': 'forged'}
+        resp = self.ext._extRequestHandler(env)
+        self.assertEqual(resp.data, {'ai_session': None})
+        self.assertIsNone(self.ext.calls[0][5])
+
+    def test_older_handlers_still_work_when_ai_caller_present(self):
+        ai = {'agent': 'triage', 'session': 'sess-1'}
+        self.assertIsNone(self.ext._extRequestHandler(_envelope('legacy', None, ai)).error)
+        self.assertIsNone(self.ext._extRequestHandler(_envelope('aware', None, ai)).error)
+        self.assertEqual([c[0] for c in self.ext.calls], ['legacy', 'aware'])
+        self.assertEqual(len(self.ext.calls[0]), 4)
+        self.assertEqual(len(self.ext.calls[1]), 5)
 
     def test_block_inside_data_is_ignored(self):
         env = _envelope('aware', None)

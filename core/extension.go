@@ -115,6 +115,10 @@ type RequestCallbackParams struct {
 	// action declared with AllowAutomation. Empty for a request from a person or an API key, whose
 	// credential is then Org's (an impersonated action) and whose identity is Ident.
 	AutomationRule string
+	// AICaller identifies the AI session the request was made on behalf of, set by the platform only (from
+	// the signed envelope, never from the request payload). Nil for a request that did not come from an AI
+	// session and always nil when AutomationRule is set.
+	AICaller *common.AICaller
 }
 
 type RequestCallback struct {
@@ -270,6 +274,7 @@ func (e *Extension) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			InvestigationID: message.Request.InvestigationID,
 			ACL:             common.NewACLView(message.Request.ACL),
 			AutomationRule:  message.Request.AutomationRule,
+			AICaller:        message.Request.AICaller,
 		})
 	} else if message.ErrorReport != nil {
 		e.Callbacks.ErrorHandler(message.ErrorReport)
@@ -528,6 +533,7 @@ func (p RequestCallbackParams) ToRequestMessage(action common.ActionName, org co
 		InvestigationID: p.InvestigationID,
 		ACL:             p.ACL.Envelope(),
 		AutomationRule:  p.AutomationRule,
+		AICaller:        p.AICaller,
 	}
 }
 
