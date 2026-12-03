@@ -109,6 +109,34 @@ There are two types of opaque bits of data your Extension can leverage:
 
 Each of those can vary a lot from Extension to Extension, and they also require use interaction. This is where Schemas come in. You should specify the Schema of your Configs and your Requests. The LimaCharlie webapp will use the [Request Schema](https://github.com/refractionPOINT/lc-extension/blob/master/common/request_schema.go) to display an interactive UI for users to make requests. Similarly, the webapp will use the [Config Schema](https://github.com/refractionPOINT/lc-extension/blob/master/common/config_schema.go) to display an interactive UI to configure the Extension.
 
+### Events
+
+LimaCharlie sends your Extension an event when something happens to an org. `update` and `config_changed` are sent only to Extensions that declare them. In Go, the SDK declares every event that has a handler in `Callbacks.EventHandlers`. In Python, add the event name to `requiredEvents` and add a handler to `eventHandlers`.
+
+| Event | When | Use it for |
+|---|---|---|
+| `subscribe` | An org subscribes. | Install what the Extension needs in the org (D&R rules, adapters). |
+| `unsubscribe` | An org unsubscribes. | Remove what you installed. |
+| `update` | About once a day, for every subscribed org. | Daily maintenance, such as upgrading what you installed to the current release. Not a config change signal. |
+| `config_changed` | A few seconds after an org saves or deletes the Extension's config. | Apply config that you turned into resources, such as D&R rules built from config values. |
+
+Every request also carries the org's current config. If your Extension reads the config when it handles a request, it does not need `config_changed`. Declare it when the config decides what you install. In Go, the event is `common.EventTypes.ConfigChanged`; `RuleExtension` declares it and runs `update_rules` on it. If you wrap its `update_rules` handler, the work that your wrapper does before it calls the handler also runs for each config change.
+
+What `config_changed` carries:
+
+- The config is the org's current config as it is stored. It is not the config of a request: secret references (`hive://secret/...`) are not resolved in it. If you need the resolved config, answer the event with a continuation and read the config of that request; `RuleExtension` does this.
+- The config is empty after a delete and when the config record is disabled. An enable or disable of the record arrives with `op` `set_mtd`.
+- `data.op` (`set`, `set_mtd`, `del` or `expired`) describes the change that caused the event, not the attached config: a `set` event can carry the empty config of a later delete.
+- `data.ts` is the time of that change, in milliseconds. In Go it arrives as a `uint64`.
+
+How it is sent:
+
+- No event is sent for a change that your Extension made with its own credentials, or for a change made while the org subscribes or unsubscribes (a change during a subscribe is sent when the subscribe ends). This is best effort.
+- Each change gets at most one event, and one event can be delivered more than one time. If the delivery fails (a connection error, or an HTTP 408, 500, 502, 503 or 504 answer), the platform sends the same event again, 3 attempts in total, with the same idempotency key. In Go the key is `EventCallbackParams.IdempotentKey`; a Python handler does not get it.
+- An error from your handler counts as a failed delivery when it is retriable. In Go, a `Response` with `Error` is retriable unless you set `Retriable` to false, so the default is that your handler runs 3 times for the event. In Python, an error is not sent again unless you set `is_retriable` to true. After the last attempt, the error is reported to the org. Set `Retriable` to false when another attempt cannot help.
+- Events can arrive out of order, and a retried event carries the config read before its first attempt. If you must not apply an older config after a newer one, ignore an event whose `ts` is lower than the last one you applied. This is not exact for changes less than about a second apart.
+- An event can be lost, and the platform can have the event off for an org. Keep the config of the next request, or the daily `update`, as the fallback.
+
 ## Under the Hood
 This section is a description of how Extensions work. If you're simply developing a new Extension, you likely don't need to read any of this. If you want to implement your own SDK for a different language on the other hand, this will explain how it works under the hood.
 

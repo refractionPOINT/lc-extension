@@ -465,6 +465,15 @@ func (s *Simulator) SendUpdate(oid string, opts *EventOptions) (*common.Response
 	return s.SendEvent(oid, common.EventTypes.Update, opts)
 }
 
+// SendConfigChanged is a convenience method that sends a "config_changed"
+// event. Store the new config with [Simulator.SetConfig] first: the event and
+// the continuations it starts then carry it, as on the platform. opts.Config
+// changes the config of the event only. Set opts.Data to the "op" and "ts"
+// the platform sends.
+func (s *Simulator) SendConfigChanged(oid string, opts *EventOptions) (*common.Response, error) {
+	return s.SendEvent(oid, common.EventTypes.ConfigChanged, opts)
+}
+
 // SendConfigValidation sends a config validation message and returns the response.
 func (s *Simulator) SendConfigValidation(oid string, config limacharlie.Dict) (*common.Response, error) {
 	msg := common.Message{
