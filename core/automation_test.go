@@ -17,6 +17,8 @@ const (
 	automationTestRule = "general.rule"
 	automationTestJWT  = "jwt"
 	automationTestOID  = "oid-automation"
+	aiTestAgent        = "triage"
+	aiTestSession      = "sess-1"
 )
 
 func TestRequestHandlerReceivesAutomationRule(t *testing.T) {
@@ -90,13 +92,13 @@ func TestRequestHandlerReceivesAICaller(t *testing.T) {
 			Action:   testAction,
 			Data:     forged,
 			Config:   limacharlie.Dict{},
-			AICaller: &common.AICaller{Agent: "triage", Session: "sess-1"},
+			AICaller: &common.AICaller{Agent: aiTestAgent, Session: aiTestSession},
 		},
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
 	}
-	if params.AICaller == nil || params.AICaller.Agent != "triage" || params.AICaller.Session != "sess-1" {
+	if params.AICaller == nil || params.AICaller.Agent != aiTestAgent || params.AICaller.Session != aiTestSession {
 		t.Fatalf("AICaller = %+v, want the platform-set value", params.AICaller)
 	}
 	fwd := params.ToRequestMessage("other", common.OrgAccessData{OID: automationTestOID})
@@ -121,7 +123,7 @@ func TestRequestHandlerReceivesAICaller(t *testing.T) {
 
 // The extension manager and the Python SDK read these names off the wire, and the field is omitted when absent.
 func TestRequestMessageAICallerWireName(t *testing.T) {
-	b, err := json.Marshal(common.RequestMessage{AICaller: &common.AICaller{Agent: "triage", Session: "s1"}})
+	b, err := json.Marshal(common.RequestMessage{AICaller: &common.AICaller{Agent: aiTestAgent, Session: "s1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +132,7 @@ func TestRequestMessageAICallerWireName(t *testing.T) {
 		t.Fatal(err)
 	}
 	ai, _ := m["ai_caller"].(map[string]interface{})
-	if ai["agent"] != "triage" || ai["session"] != "s1" {
+	if ai["agent"] != aiTestAgent || ai["session"] != "s1" {
 		t.Fatalf("wire form = %s", b)
 	}
 	b, _ = json.Marshal(common.RequestMessage{})

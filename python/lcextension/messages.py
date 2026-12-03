@@ -199,8 +199,11 @@ class AICaller(object):
         session: the AI session id.
     '''
     def __init__(self, data: Dict[str, Any]):
-        self.agent: str = data.get('agent', '') or ''
-        self.session: str = data.get('session', '') or ''
+        agent = data.get('agent', None)
+        session = data.get('session', None)
+        # Only strings are accepted, like the Go SDK which rejects other types.
+        self.agent: str = agent if isinstance(agent, str) else ''
+        self.session: str = session if isinstance(session, str) else ''
 
     def __str__(self) -> str:
         return f"AICaller(agent={self.agent},session={self.session})"
