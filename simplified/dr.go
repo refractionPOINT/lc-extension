@@ -271,14 +271,16 @@ func (l *RuleExtension) Init() (*core.Extension, error) {
 						return resp
 					}
 				}
-				// The capacity is cut so that append copies: the slice
-				// can be one that the extension's handler keeps.
-				own := resp.Continuations
-				resp.Continuations = append(own[:len(own):len(own)], common.ContinuationRequest{
+				// A new slice, not an append to the one from the handler:
+				// the extension's handler can keep that slice.
+				continuations := make([]common.ContinuationRequest, 0, len(resp.Continuations)+1)
+				continuations = append(continuations, resp.Continuations...)
+				continuations = append(continuations, common.ContinuationRequest{
 					InDelaySeconds: 1,
 					Action:         "update_rules",
 					State:          limacharlie.Dict{"trigger": ruleUpdateTriggerConfigChanged},
 				})
+				resp.Continuations = continuations
 				return resp
 			},
 		},
