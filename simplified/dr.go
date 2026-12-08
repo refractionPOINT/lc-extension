@@ -343,10 +343,18 @@ func (l *RuleExtension) isConfigChangeAfterUnsubscribe(h ruleGetter, oid string,
 	if err == nil {
 		return false
 	}
-	if strings.Contains(err.Error(), "RECORD_NOT_FOUND") {
+	if isRecordNotFound(err.Error()) {
 		return true
 	}
-	l.Logger.Warn(fmt.Sprintf("failed to get rule %s in %s, updating the rules for a config change without the check for an unsubscribe: %s", l.ruleName, oid, err.Error()))
+	msg := fmt.Sprintf("failed to get rule %s in %s, updating the rules for a config change without the check for an unsubscribe: %s", l.ruleName, oid, err.Error())
+	if strings.Contains(err.Error(), "UNAUTHORIZED") {
+		// The extension has no permission to read the rule, as in
+		// upgradeUpdateRule. This is the same for each run, so it is
+		// not a warning.
+		l.Logger.Info(msg)
+	} else {
+		l.Logger.Warn(msg)
+	}
 	return false
 }
 

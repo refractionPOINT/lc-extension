@@ -177,11 +177,14 @@ func TestRuleExtensionConfigChangeAfterUnsubscribe(t *testing.T) {
 	require.True(t, l.isConfigChangeAfterUnsubscribe(unsubscribed, "oid", map[string]interface{}{triggerField: "config_changed"}))
 	require.False(t, l.isConfigChangeAfterUnsubscribe(unsubscribed, "oid", limacharlie.Dict{}))
 	require.Empty(t, logger.warnings)
-	// A rule that cannot be read is not a rule that is gone, and the log
-	// says that the run has no check.
+	// A rule that cannot be read is not a rule that is gone. An extension
+	// with no permission to read it gets no warning for each run.
 	require.False(t, l.isConfigChangeAfterUnsubscribe(errGetter{errors.New("UNAUTHORIZED")}, "oid", fromEvent))
+	require.Empty(t, logger.warnings)
+	// For another error, the log says that the run has no check.
+	require.False(t, l.isConfigChangeAfterUnsubscribe(errGetter{errors.New("INTERNAL_ERROR")}, "oid", fromEvent))
 	require.Len(t, logger.warnings, 1)
-	require.Contains(t, logger.warnings[0], "UNAUTHORIZED")
+	require.Contains(t, logger.warnings[0], "INTERNAL_ERROR")
 }
 
 const configChangedTestOID = "11111111-2222-3333-4444-555555555555"
