@@ -40,7 +40,15 @@ type RuleExtension struct {
 	ruleName string
 }
 
-type ruleUpdateRequest struct{}
+type ruleUpdateRequest struct {
+	// Trigger is set by the SDK to what caused this run. It is empty for
+	// the scheduled run and for the run after a subscribe.
+	Trigger string `json:"trigger"`
+}
+
+// ruleUpdateTriggerConfigChanged is the Trigger of the update_rules run that
+// a config_changed event starts.
+const ruleUpdateTriggerConfigChanged = "config_changed"
 
 type ruleConfig struct {
 	DisableByDefault      bool   `json:"disable_by_default"`
@@ -90,11 +98,18 @@ func (l *RuleExtension) Init() (*core.Extension, error) {
 		// The schema defining what requests to this Extension should look like.
 		RequestSchema: map[string]common.RequestSchema{
 			"update_rules": {
-				IsUserFacing:         false,
-				ShortDescription:     "update the rules",
-				IsImpersonated:       false,
-				ParameterDefinitions: common.SchemaObject{},
-				ResponseDefinition:   &common.SchemaObject{},
+				IsUserFacing:     false,
+				ShortDescription: "update the rules",
+				IsImpersonated:   false,
+				ParameterDefinitions: common.SchemaObject{
+					Fields: map[common.SchemaKey]common.SchemaElement{
+						"trigger": {
+							Description: "set by the extension itself: what caused this run",
+							DataType:    common.SchemaDataTypes.String,
+						},
+					},
+				},
+				ResponseDefinition: &common.SchemaObject{},
 			},
 		},
 	}
@@ -230,6 +245,44 @@ func (l *RuleExtension) Init() (*core.Extension, error) {
 				}
 				return common.Response{}
 			},
+			// The config (suppression time, disable by default) is applied
+			// to the rules by update_rules: run it when the config changes
+			// instead of waiting for the next scheduled run. A handler here
+			// is what declares the event to the platform.
+			//
+			// Unlike for the other events, the answer of the extension's
+			// own handler is kept, and the update_rules continuation is
+			// added to it. When that answer already asks for update_rules,
+			// no second run is added.
+			common.EventTypes.ConfigChanged: func(ctx context.Context, params core.EventCallbackParams) common.Response {
+				resp := common.Response{}
+				if h, ok := l.EventHandlers[common.EventTypes.ConfigChanged]; ok {
+					// The extension's own handler runs first. Its error
+					// stops the event; the rest of its answer is kept.
+					if resp = h(ctx, params); resp.Error != "" {
+						return resp
+					}
+				}
+				// The event carries the config as it is stored. update_rules
+				// gets the config the platform prepares for a request (with
+				// the secrets resolved), read when the request is sent.
+				for _, c := range resp.Continuations {
+					if c.Action == "update_rules" {
+						return resp
+					}
+				}
+				// A new slice, not an append to the one from the handler:
+				// the extension's handler can keep that slice.
+				continuations := make([]common.ContinuationRequest, 0, len(resp.Continuations)+1)
+				continuations = append(continuations, resp.Continuations...)
+				continuations = append(continuations, common.ContinuationRequest{
+					InDelaySeconds: 1,
+					Action:         "update_rules",
+					State:          limacharlie.Dict{"trigger": ruleUpdateTriggerConfigChanged},
+				})
+				resp.Continuations = continuations
+				return resp
+			},
 		},
 		ErrorHandler: func(errMsg *common.ErrorReportMessage) {
 			l.Logger.Error(fmt.Sprintf("error from limacharlie: %s", errMsg.Error))
@@ -253,12 +306,76 @@ func logFailedRuleRemovals(logger limacharlie.LCLogger, ops []limacharlie.BatchR
 	}
 }
 
+// ruleGetter is the part of the HiveClient used to read one rule.
+type ruleGetter interface {
+	Get(args limacharlie.HiveArgs) (*limacharlie.HiveData, error)
+}
+
+// isConfigChangeRun reports whether request is the request of the
+// update_rules run that a config_changed event starts. The request is a
+// *ruleUpdateRequest, or a Dict when the extension registered the handler
+// again without the RequestStruct.
+func isConfigChangeRun(request interface{}) bool {
+	switch req := request.(type) {
+	case *ruleUpdateRequest:
+		return req != nil && req.Trigger == ruleUpdateTriggerConfigChanged
+	case limacharlie.Dict:
+		return req["trigger"] == ruleUpdateTriggerConfigChanged
+	case map[string]interface{}:
+		return req["trigger"] == ruleUpdateTriggerConfigChanged
+	}
+	return false
+}
+
+// isConfigChangeAfterUnsubscribe reports whether request is the update_rules
+// run of a config_changed event in an org that has no recurring update rule.
+// Any other request, and a rule that cannot be read for another reason,
+// reports false: the run then goes on as before.
+func (l *RuleExtension) isConfigChangeAfterUnsubscribe(h ruleGetter, oid string, request interface{}) bool {
+	if !isConfigChangeRun(request) {
+		return false
+	}
+	_, err := h.Get(limacharlie.HiveArgs{
+		HiveName:     updateRuleHive,
+		PartitionKey: oid,
+		Key:          l.ruleName,
+	})
+	if err == nil {
+		return false
+	}
+	if isRecordNotFound(err.Error()) {
+		return true
+	}
+	msg := fmt.Sprintf("failed to get rule %s in %s, updating the rules for a config change without the check for an unsubscribe: %s", l.ruleName, oid, err.Error())
+	if strings.Contains(err.Error(), "UNAUTHORIZED") {
+		// The extension has no permission to read the rule, as in
+		// upgradeUpdateRule. This is the same for each run, so it is
+		// not a warning.
+		l.Logger.Info(msg)
+	} else {
+		l.Logger.Warn(msg)
+	}
+	return false
+}
+
 func (l *RuleExtension) onUpdate(ctx context.Context, params core.RequestCallbackParams) common.Response {
 	h := limacharlie.NewHiveClient(params.Org)
 
 	config := ruleConfig{}
 	if err := params.Config.UnMarshalToStruct(&config); err != nil {
 		return common.Response{Error: err.Error()}
+	}
+
+	// The run that a config_changed event starts comes at least a second
+	// after the event. An unsubscribe that starts in that time removes the
+	// recurring update rule first and then the rules; this run would then
+	// install the rules again. So it does nothing when that rule is absent.
+	// An unsubscribe that starts while this run is in progress is not
+	// covered. Work that an extension does in a wrapper of this handler,
+	// before it calls the handler, is not covered either.
+	if l.isConfigChangeAfterUnsubscribe(h, params.Org.GetOID(), params.Request) {
+		l.Logger.Info(fmt.Sprintf("no recurring update rule in %s, not updating the rules for a config change", params.Org.GetOID()))
+		return common.Response{}
 	}
 
 	// A recurring update rule installed before acl_scopes existed gets them.

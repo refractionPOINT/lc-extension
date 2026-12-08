@@ -579,6 +579,7 @@ func TestDirectMockAccess(t *testing.T) {
 | `SendSubscribe(oid, opts)` | Convenience for `SendEvent` with event name `"subscribe"`. |
 | `SendUnsubscribe(oid, opts)` | Convenience for `SendEvent` with event name `"unsubscribe"`. |
 | `SendUpdate(oid, opts)` | Convenience for `SendEvent` with event name `"update"`. |
+| `SendConfigChanged(oid, opts)` | Convenience for `SendEvent` with event name `"config_changed"`. Call `SetConfig` with the new config first. |
 | `SendConfigValidation(oid, config)` | Send a config validation request. |
 | `SendErrorReport(oid, msg)` | Send an error report to the extension's error handler. |
 | `SendRawMessage(msg)` | Send an arbitrary `common.Message`. Returns `(body, statusCode, error)`. |

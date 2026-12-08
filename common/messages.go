@@ -190,9 +190,21 @@ type SensorUpdate struct {
 var EventTypes = struct {
 	Subscribe   EventName
 	Unsubscribe EventName
-	Update      EventName
+	// Update is sent about once a day to every subscribed org. Use it for
+	// daily maintenance, such as upgrading resources the extension installed.
+	Update EventName
+	// ConfigChanged is sent a few seconds after an org's config of the
+	// extension is saved or deleted, with the new config in
+	// EventCallbackParams.Conf (empty after a delete). Data holds "op" ("set",
+	// "set_mtd", "del" or "expired"), which describes the change and not the
+	// attached config, and "ts" (milliseconds), the time of the change. Only
+	// an extension with a handler for it receives it. Events can arrive out
+	// of order, and each change gets at most one event: keep the config of the
+	// next request, or the next Update, as the fallback.
+	ConfigChanged EventName
 }{
-	Subscribe:   "subscribe",
-	Unsubscribe: "unsubscribe",
-	Update:      "update",
+	Subscribe:     "subscribe",
+	Unsubscribe:   "unsubscribe",
+	Update:        "update",
+	ConfigChanged: "config_changed",
 }
