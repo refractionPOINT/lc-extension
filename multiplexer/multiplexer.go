@@ -390,6 +390,9 @@ func (e *Multiplexer) createService(oid string) (string, string, error) {
 							"cpu":    e.serviceDefinition.CPU,
 							"memory": e.serviceDefinition.Memory,
 						},
+						// With Resources set, the API no longer defaults this to true:
+						// unset means CPU is allocated, and billed, while idle.
+						CpuIdle: true,
 					},
 					Env: make([]*runpb.EnvVar, len(e.serviceDefinition.Env)+1),
 				},
