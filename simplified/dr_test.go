@@ -334,16 +334,24 @@ func (b *storingBatch) Execute() ([]limacharlie.BatchResponse, error) {
 	if b.h.beforeWrite != nil && len(b.ops) != 0 {
 		b.h.beforeWrite()
 	}
-	responses := []limacharlie.BatchResponse{}
-	for _, op := range b.ops {
-		responses = append(responses, limacharlie.BatchResponse{Error: op()})
+	responses := make([]limacharlie.BatchResponse, len(b.ops))
+	for i, op := range b.ops {
+		responses[i].Error = op()
 	}
 	return responses, nil
 }
 
+const (
+	// testRulesetTag is a tag that the ruleset gives its rules.
+	testRulesetTag = "vendor"
+	// The events that tell the content of a rule before and after an update.
+	testOldContent = "NEW_PROCESS"
+	testNewContent = "DNS_REQUEST"
+)
+
 func ruleOnEvent(event string) limacharlie.Dict {
 	return limacharlie.Dict{
-		"detect":  limacharlie.Dict{"event": event, "op": "exists", "path": "event"},
+		"detect":  limacharlie.Dict{testEventKey: event, "op": "is windows"},
 		"respond": []interface{}{map[string]interface{}{ruleActionKey: "report", "name": "x"}},
 	}
 }
@@ -352,7 +360,7 @@ func ruleOnEvent(event string) limacharlie.Dict {
 // rule's comment, expiry and extra tags. An update that changes the rule keeps
 // all of it, whatever disable_by_default says.
 func TestRuleUpdateKeepsWhatTheOrganizationSet(t *testing.T) {
-	const newContent, oldContent = "DNS_REQUEST", "NEW_PROCESS"
+	const ownTag, installed, added = "mine", "installed", "new"
 	for _, tc := range []struct {
 		name   string
 		config ruleConfig
@@ -360,21 +368,21 @@ func TestRuleUpdateKeepsWhatTheOrganizationSet(t *testing.T) {
 		storedTags []string
 		wantTags   []string
 	}{
-		{"enabled by default", ruleConfig{}, []string{testExtensionTag, "vendor", "mine"}, []string{testExtensionTag, "vendor", "mine"}},
-		{"disabled by default", ruleConfig{DisableByDefault: true}, []string{testExtensionTag, "vendor", "mine"}, []string{testExtensionTag, "vendor", "mine"}},
-		{"the update adds a tag", ruleConfig{DisableByDefault: true}, []string{testExtensionTag, "mine"}, []string{testExtensionTag, "vendor", "mine"}},
-		{"suppression time changed", ruleConfig{DisableByDefault: true, GlobalSuppressionTime: "1h"}, []string{testExtensionTag, "vendor"}, []string{testExtensionTag, "vendor"}},
+		{"enabled by default", ruleConfig{}, []string{testExtensionTag, testRulesetTag, ownTag}, []string{testExtensionTag, testRulesetTag, ownTag}},
+		{"disabled by default", ruleConfig{DisableByDefault: true}, []string{testExtensionTag, testRulesetTag, ownTag}, []string{testExtensionTag, testRulesetTag, ownTag}},
+		{"the update adds a tag", ruleConfig{DisableByDefault: true}, []string{testExtensionTag, ownTag}, []string{testExtensionTag, testRulesetTag, ownTag}},
+		{"suppression time changed", ruleConfig{DisableByDefault: true, GlobalSuppressionTime: "1h"}, []string{testExtensionTag, testRulesetTag}, []string{testExtensionTag, testRulesetTag}},
 	} {
 		for _, enabled := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s, rule enabled=%v", tc.name, enabled), func(t *testing.T) {
 				logger := &recordingLogger{}
 				l := newTestRuleExtension(logger, map[RuleName]RuleInfo{
-					"installed": {Data: ruleOnEvent(newContent), Tags: []string{"vendor"}},
-					"new":       {Data: ruleOnEvent(newContent), Tags: []string{"vendor"}},
+					installed: {Data: ruleOnEvent(testNewContent), Tags: []string{testRulesetTag}},
+					added:     {Data: ruleOnEvent(testNewContent), Tags: []string{testRulesetTag}},
 				})
 				h := &storingHive{records: limacharlie.HiveConfigData{}}
-				h.put("installed", limacharlie.HiveData{
-					Data: ruleOnEvent(oldContent),
+				h.put(installed, limacharlie.HiveData{
+					Data: ruleOnEvent(testOldContent),
 					UsrMtd: limacharlie.UsrMtd{
 						Enabled: enabled, Tags: tc.storedTags, Comment: "tuned by us", Expiry: 4102444800000,
 					},
@@ -383,18 +391,18 @@ func TestRuleUpdateKeepsWhatTheOrganizationSet(t *testing.T) {
 				require.Empty(t, l.updateRules(context.Background(), h, "oid", tc.config).Error)
 				require.Empty(t, logger.errors)
 
-				got := h.records["installed"]
+				got := h.records[installed]
 				content, err := json.Marshal(got.Data)
 				require.NoError(t, err)
-				require.Contains(t, string(content), newContent)
+				require.Contains(t, string(content), testNewContent)
 				require.Equal(t, enabled, got.UsrMtd.Enabled)
 				require.Equal(t, "tuned by us", got.UsrMtd.Comment)
 				require.Equal(t, int64(4102444800000), got.UsrMtd.Expiry)
 				require.ElementsMatch(t, tc.wantTags, got.UsrMtd.Tags)
 
 				// Only a rule that is not installed yet follows the setting.
-				require.Equal(t, !tc.config.DisableByDefault, h.records["new"].UsrMtd.Enabled)
-				require.ElementsMatch(t, []string{testExtensionTag, "vendor"}, h.records["new"].UsrMtd.Tags)
+				require.Equal(t, !tc.config.DisableByDefault, h.records[added].UsrMtd.Enabled)
+				require.ElementsMatch(t, []string{testExtensionTag, testRulesetTag}, h.records[added].UsrMtd.Tags)
 			})
 		}
 	}
@@ -410,13 +418,14 @@ func TestRuleUpdateDoesNotRevertAConcurrentChange(t *testing.T) {
 		// write the metadata, it leaves the rule to the next run.
 		isUpdated bool
 	}{
-		{"no tag to add", []string{testExtensionTag, "vendor"}, true},
+		{"no tag to add", []string{testExtensionTag, testRulesetTag}, true},
 		{"a tag to add", []string{testExtensionTag}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			l := newTestRuleExtension(&recordingLogger{}, map[RuleName]RuleInfo{"r": {Data: ruleOnEvent("DNS_REQUEST"), Tags: []string{"vendor"}}})
+			logger := &recordingLogger{}
+			l := newTestRuleExtension(logger, map[RuleName]RuleInfo{"r": {Data: ruleOnEvent(testNewContent), Tags: []string{testRulesetTag}}})
 			h := &storingHive{records: limacharlie.HiveConfigData{}}
-			h.put("r", limacharlie.HiveData{Data: ruleOnEvent("NEW_PROCESS"), UsrMtd: limacharlie.UsrMtd{Tags: tc.storedTags}})
+			h.put("r", limacharlie.HiveData{Data: ruleOnEvent(testOldContent), UsrMtd: limacharlie.UsrMtd{Tags: tc.storedTags}})
 			h.beforeWrite = func() {
 				rec := h.records["r"]
 				rec.UsrMtd.Enabled = true
@@ -426,13 +435,15 @@ func TestRuleUpdateDoesNotRevertAConcurrentChange(t *testing.T) {
 
 			l.updateRules(context.Background(), h, "oid", ruleConfig{DisableByDefault: true})
 			require.True(t, h.records["r"].UsrMtd.Enabled)
-			require.Equal(t, tc.isUpdated, areEqual(ruleOnEvent("DNS_REQUEST"), h.records["r"].Data))
+			require.Equal(t, tc.isUpdated, areEqual(ruleOnEvent(testNewContent), h.records["r"].Data))
+			require.Empty(t, logger.errors)
+			require.Equal(t, !tc.isUpdated, len(logger.warnings) == 1, "a skipped rule is reported: %v", logger.warnings)
 
 			// The next run finishes the update and keeps the rule enabled.
 			l.updateRules(context.Background(), h, "oid", ruleConfig{DisableByDefault: true})
 			require.True(t, h.records["r"].UsrMtd.Enabled)
-			require.True(t, areEqual(ruleOnEvent("DNS_REQUEST"), h.records["r"].Data))
-			require.ElementsMatch(t, []string{testExtensionTag, "vendor"}, h.records["r"].UsrMtd.Tags)
+			require.True(t, areEqual(ruleOnEvent(testNewContent), h.records["r"].Data))
+			require.ElementsMatch(t, []string{testExtensionTag, testRulesetTag}, h.records["r"].UsrMtd.Tags)
 		})
 	}
 }

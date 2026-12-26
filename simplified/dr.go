@@ -554,6 +554,10 @@ func (l *RuleExtension) updateRules(ctx context.Context, h ruleStore, oid string
 		if len(ops) == len(batchOps) {
 			set = batchOps[i]
 		}
+		if set != nil && set.mutation.SysMtd != nil && strings.Contains(op.Error, "ETAG_MISMATCH") {
+			l.Logger.Warn(fmt.Sprintf("rule %s changed during the update; the next run updates it", set.record.Name))
+			continue
+		}
 		if set == nil || !isACLScopesRefusal(op.Error) {
 			l.Logger.Error(fmt.Sprintf("failed to update rule: %s", op.Error))
 			continue
