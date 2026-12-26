@@ -69,7 +69,7 @@ func (l *RuleExtension) Init() (*core.Extension, error) {
 			Fields: map[common.SchemaKey]common.SchemaElement{
 				"disable_by_default": {
 					DataType:     common.SchemaDataTypes.Boolean,
-					Description:  "disable new rules by default after the initial subscription",
+					Description:  "install new rules disabled, so that you can review and enable them. An update keeps the state of the rules that are already installed.",
 					DefaultValue: false,
 					Label:        "Disable new rules by default",
 				},
@@ -367,13 +367,7 @@ func (l *RuleExtension) updateRules(ctx context.Context, h ruleStore, oid string
 						},
 						Name: limacharlie.RecordName(ruleName),
 					},
-					mutation: limacharlie.ConfigRecordMutation{
-						Data: ruleToSet,
-						UsrMtd: &limacharlie.UsrMtd{
-							Enabled: !config.DisableByDefault,
-							Tags:    l.mergeTags(ruleData.Tags, []string{}),
-						},
-					},
+					mutation: l.updateMutation(ruleToSet, ruleData.Tags, existingRule),
 				}
 				if withoutScopes, hasScopes := withoutACLScopes(ruleToSet); hasScopes {
 					op.isInstalledWithoutScopes = areEqual(withoutScopes, existingRule.Data)
@@ -433,6 +427,10 @@ func (l *RuleExtension) updateRules(ctx context.Context, h ruleStore, oid string
 		if len(ops) == len(batchOps) {
 			set = batchOps[i]
 		}
+		if set != nil && set.mutation.SysMtd != nil && strings.Contains(op.Error, "ETAG_MISMATCH") {
+			l.Logger.Warn(fmt.Sprintf("rule %s changed during the update; the next run updates it", set.record.Name))
+			continue
+		}
 		if set == nil || !isACLScopesRefusal(op.Error) {
 			l.Logger.Error(fmt.Sprintf("failed to update rule: %s", op.Error))
 			continue
@@ -470,6 +468,36 @@ func (l *RuleExtension) updateRules(ctx context.Context, h ruleStore, oid string
 	l.Logger.Info("done updating rules")
 
 	return common.Response{}
+}
+
+// updateMutation is the write that replaces the content of an installed rule.
+// The rest of the record belongs to the organization: whether the rule is
+// enabled, its expiry, its comment and the tags it added. disable_by_default
+// only applies to rules that are not installed yet.
+//
+// With no UsrMtd, Hive keeps the stored one, read in the same transaction as
+// the write: a rule that the organization enables or disables during this run
+// keeps that state too. The metadata is sent only when the rule lacks a tag it
+// must have. It is then the stored metadata plus that tag, under the etag it
+// was read with: if the record changed since, Hive refuses the write instead of
+// reverting that change, and the next run updates the rule.
+func (l *RuleExtension) updateMutation(rule limacharlie.Dict, ruleTags []string, existing limacharlie.HiveData) limacharlie.ConfigRecordMutation {
+	mutation := limacharlie.ConfigRecordMutation{Data: rule}
+	installed := map[string]struct{}{}
+	for _, t := range existing.UsrMtd.Tags {
+		installed[t] = struct{}{}
+	}
+	for _, t := range l.mergeTags(ruleTags, nil) {
+		if _, ok := installed[t]; ok {
+			continue
+		}
+		mtd := existing.UsrMtd
+		mtd.Tags = l.mergeTags(ruleTags, existing.UsrMtd.Tags)
+		mutation.UsrMtd = &mtd
+		mutation.SysMtd = &limacharlie.SysMtd{Etag: existing.SysMtd.Etag}
+		break
+	}
+	return mutation
 }
 
 func (l *RuleExtension) mergeTags(t1 []string, t2 []string) []string {
