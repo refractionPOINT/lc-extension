@@ -157,8 +157,18 @@ type EventMessage struct {
 
 // Format of responses from an Extension webhook.
 type Response struct {
-	Error             string                `json:"error" msgpack:"error"`
-	Retriable         *bool                 `json:"retriable,omitempty" msgpack:"retriable,omitempty"` // True if this error is retriable. This only applies to Responses where Error field is set. If not provided, every Response with Error set is considered to be retriable.
+	Error     string `json:"error" msgpack:"error"`
+	Retriable *bool  `json:"retriable,omitempty" msgpack:"retriable,omitempty"` // True if this error is retriable. This only applies to Responses where Error field is set. If not provided, every Response with Error set is considered to be retriable.
+	// NotApplied is true if the request failed and is certain to have changed
+	// nothing, for example because a parameter was refused before anything was
+	// sent. This only applies to Responses to a request where Error is set. Leave
+	// it out when a part may have been done, or when another system did not
+	// answer. Not the same as Retriable, which says if another attempt can help.
+	//
+	// The SDK never sets it. LimaCharlie gives a caller that sends its request
+	// once a different error code for it, so do not add it to an Extension whose
+	// callers already read the error code, until those callers know the new one.
+	NotApplied        bool                  `json:"not_applied,omitempty" msgpack:"not_applied,omitempty"`
 	Version           uint64                `json:"version" msgpack:"version"`
 	Data              interface{}           `json:"data,omitempty" msgpack:"data,omitempty"`
 	SensorStateChange *SensorUpdate         `json:"ssc,omitempty" msgpack:"ssc,omitempty"` // For internal use only.

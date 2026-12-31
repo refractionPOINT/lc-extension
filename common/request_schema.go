@@ -39,7 +39,13 @@ type RequestSchema struct {
 	// through the fleet path. It should not be user facing (IsUserFacing
 	// false): it has no single organization to show in. Internal to
 	// LimaCharlie for now, like FleetRequestMessage.
-	IsFleet              bool          `json:"fleet,omitempty" msgpack:"fleet,omitempty"`
+	IsFleet bool `json:"fleet,omitempty" msgpack:"fleet,omitempty"`
+	// IsReadOnly says that this Action changes nothing, in LimaCharlie or in any
+	// other system, so that running it twice is the same as running it once.
+	// Automation may then send it again when no answer came. Leave it out for an
+	// action that writes in some cases only: without it, an action is taken as one
+	// that writes.
+	IsReadOnly           bool          `json:"is_read_only,omitempty" msgpack:"is_read_only,omitempty"`
 	ParameterDefinitions SchemaObject  `json:"parameters" msgpack:"parameters"` // List of Parameter Names and their definition.
 	ResponseDefinition   *SchemaObject `json:"response" msgpack:"response"`     // Schema of the expected Response.
 }

@@ -37,6 +37,13 @@ func serveRequest(t *testing.T, ext *Extension, msg common.Message) (RequestCall
 			},
 		},
 	}
+	rec := serveMessage(t, ext, msg)
+	return got, rec
+}
+
+// serveMessage signs and posts an envelope to the extension as it is set up.
+func serveMessage(t *testing.T, ext *Extension, msg common.Message) *httptest.ResponseRecorder {
+	t.Helper()
 	body, err := json.Marshal(&msg)
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +54,7 @@ func serveRequest(t *testing.T, ext *Extension, msg common.Message) (RequestCall
 	req.Header.Set("lc-ext-sig", hex.EncodeToString(mac.Sum(nil)))
 	rec := httptest.NewRecorder()
 	ext.ServeHTTP(rec, req)
-	return got, rec
+	return rec
 }
 
 func newTestExtension(t *testing.T) (*Extension, *limacharlie.MockServer) {

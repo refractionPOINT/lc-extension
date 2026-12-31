@@ -93,6 +93,9 @@ class RequestSchema(object):
         self.ShortDescription: str = ""
         self.LongDescription: str = ""
         self.IsImpersonated: bool = False
+        # This action changes nothing anywhere, so automation may send it again
+        # when no answer came. Without it, an action is taken as one that writes.
+        self.IsReadOnly: bool = False
         self.ParameterDefinitions: SchemaObject = SchemaObject()
         self.ResponseDefinition: Optional[SchemaObject] = None # SchemaObject
         self.Label: str = ""
@@ -108,6 +111,7 @@ class RequestSchema(object):
             'short_description' : self.ShortDescription,
             'long_description' : self.LongDescription,
             'is_impersonated' : self.IsImpersonated,
+            'is_read_only' : self.IsReadOnly,
             'parameters' : self.ParameterDefinitions.serialize(),
             'response' : None if self.ResponseDefinition is None else self.ResponseDefinition.serialize(),
             'label': self.Label
