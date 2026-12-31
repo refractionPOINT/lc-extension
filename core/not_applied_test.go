@@ -14,7 +14,7 @@ func requestFor(action string) common.Message {
 		Version:        PROTOCOL_VERSION,
 		IdempotencyKey: testIdem,
 		Request: &common.RequestMessage{
-			Org:    common.OrgAccessData{OID: "oid-test", JWT: automationTestJWT, Ident: testIdent},
+			Org:    common.OrgAccessData{OID: testOID, JWT: automationTestJWT, Ident: testIdent},
 			Action: action,
 			Data:   limacharlie.Dict{},
 			Config: limacharlie.Dict{},
