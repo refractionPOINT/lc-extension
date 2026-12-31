@@ -325,6 +325,7 @@ func (e *Extension) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	response.Version = PROTOCOL_VERSION
+	response.NotApplied = false // describes an error only
 	_ = e.respondScrubbed(w, hidden, http.StatusOK, &response)
 }
 

@@ -14,7 +14,7 @@ func requestFor(action string) common.Message {
 		Version:        PROTOCOL_VERSION,
 		IdempotencyKey: testIdem,
 		Request: &common.RequestMessage{
-			Org:    common.OrgAccessData{OID: "oid-test", JWT: "jwt", Ident: testIdent},
+			Org:    common.OrgAccessData{OID: "oid-test", JWT: automationTestJWT, Ident: testIdent},
 			Action: action,
 			Data:   limacharlie.Dict{},
 			Config: limacharlie.Dict{},
@@ -22,25 +22,32 @@ func requestFor(action string) common.Message {
 	}
 }
 
-// Only a handler knows what it did, so the mark reaches the wire exactly when the handler set it.
+// Only a handler knows what it did, so the mark reaches the wire exactly when the handler set it on an error.
 func TestNotAppliedIsTheHandlersToSay(t *testing.T) {
-	for _, marked := range []bool{true, false} {
-		ext, ms := newTestExtension(t)
-		ext.Callbacks.RequestHandlers = map[common.ActionName]RequestCallback{
-			testAction: {Callback: func(context.Context, RequestCallbackParams) common.Response {
-				return common.Response{Error: "refused", NotApplied: marked}
-			}},
-		}
-		rec := serveMessage(t, ext, requestFor(testAction))
-		ms.Close()
-		var m map[string]interface{}
-		if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
-			t.Fatalf("body %s: %v", rec.Body.String(), err)
-		}
-		v, present := m["not_applied"]
-		if m["error"] != "refused" || present != marked || (marked && v != true) {
-			t.Fatalf("marked=%v: %s", marked, rec.Body.String())
-		}
+	for name, c := range map[string]struct {
+		answer common.Response
+		want   bool
+	}{
+		"marked error":   {common.Response{Error: "refused", NotApplied: true}, true},
+		"unmarked error": {common.Response{Error: "refused"}, false},
+		"marked success": {common.Response{Data: limacharlie.Dict{"id": 1}, NotApplied: true}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ext, ms := newTestExtension(t)
+			defer ms.Close()
+			ext.Callbacks.RequestHandlers = map[common.ActionName]RequestCallback{
+				testAction: {Callback: func(context.Context, RequestCallbackParams) common.Response { return c.answer }},
+			}
+			rec := serveMessage(t, ext, requestFor(testAction))
+			var m map[string]interface{}
+			if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
+				t.Fatalf("body %s: %v", rec.Body.String(), err)
+			}
+			v, present := m["not_applied"]
+			if m["error"] != c.answer.Error || present != c.want || (c.want && v != true) {
+				t.Fatalf("%s", rec.Body.String())
+			}
+		})
 	}
 }
 
