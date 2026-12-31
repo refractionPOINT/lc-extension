@@ -109,6 +109,15 @@ There are two types of opaque bits of data your Extension can leverage:
 
 Each of those can vary a lot from Extension to Extension, and they also require use interaction. This is where Schemas come in. You should specify the Schema of your Configs and your Requests. The LimaCharlie webapp will use the [Request Schema](https://github.com/refractionPOINT/lc-extension/blob/master/common/request_schema.go) to display an interactive UI for users to make requests. Similarly, the webapp will use the [Config Schema](https://github.com/refractionPOINT/lc-extension/blob/master/common/config_schema.go) to display an interactive UI to configure the Extension.
 
+### Requests from automation
+
+Automation that must not do something twice sends a request once. Two optional fields tell it more, and both are your promise: set them only where they are always true.
+
+- **Read-only actions.** Set `IsReadOnly` in the `RequestSchema` of an action that changes nothing, in LimaCharlie or in any other system. Automation may then send the request again when no answer came. Without it, an action is taken as one that writes.
+- **Errors that changed nothing.** Set `NotApplied` in Go, or `not_applied` in Python, in a `Response` with an error when the request is certain to have changed nothing, for example because a parameter was wrong or another service refused the call. Leave it out when a part may have been done, or when another service did not answer: the caller then knows that somebody has to check. The SDK never sets it for you. A caller that sends its request once gets a different error code with it, so don't add it to an Extension whose callers already read the error code, until they know the new one.
+
+`NotApplied` is not the same as `Retriable`, which says if another attempt can help. LimaCharlie still sends an ordinary request again after a retriable error.
+
 ### Events
 
 LimaCharlie sends your Extension an event when something happens to an org. `update` and `config_changed` are sent only to Extensions that declare them. In Go, the SDK declares every event that has a handler in `Callbacks.EventHandlers`. In Python, add the event name to `requiredEvents` and add a handler to `eventHandlers`.

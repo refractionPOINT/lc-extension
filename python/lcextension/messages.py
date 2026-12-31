@@ -265,19 +265,27 @@ class Response(object):
                  data: Optional[Dict[str, Any]] = None, 
                  metrics: Optional[Any] = None, 
                  continuations: Optional[List[ContinuationRequest]] = None,
-                 is_retriable: Optional[bool] = None):
+                 is_retriable: Optional[bool] = None,
+                 not_applied: bool = False):
+        '''not_applied: the request failed and is certain to have changed nothing.
+        Leave it False when a part may have been done, or when another system did
+        not answer. Not the same as is_retriable, which says if another attempt
+        can help.'''
         self.error: Optional[str] = error
         self.data: Optional[Dict[str, Any]] = data
         self.metrics: Optional[Any] = metrics
         self.continuations: List[ContinuationRequest] = continuations if continuations else []
         self.is_retriable: Optional[bool] = is_retriable
-    
+        self.not_applied: bool = not_applied
+
     def toJSON(self) -> Dict[str, Any]:
         ret: Dict[str, Any] = {
             'version': _PROTOCOL_VERSION,
         }
         if self.error:
             ret['error'] = self.error
+            if self.not_applied:
+                ret['not_applied'] = True
         if not self.data:
             ret['data'] = {}
         else:
